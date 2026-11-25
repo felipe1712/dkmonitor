@@ -1,0 +1,76 @@
+# Dos perfiles estrictamente separados:
+#   docker compose --profile publico up -d
+#   docker compose --profile aislado up -d
+# Ningun puerto del perfil aislado ni de Python/Node queda expuesto a internet.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["publico", "aislado"]
+    environment:
+      POSTGRES_DB: monitor_brechas
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cambia_en_prod}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ../migrations:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:5432:5432"
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+    profiles: ["publico"]
+    env_file: ../.env
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      - postgres
+    restart: unless-stopped
+
+  listmonk:
+    image: listmonk/listmonk:latest
+    profiles: ["publico"]
+    ports:
+      - "127.0.0.1:9000:9000"
+    depends_on:
+      - postgres
+    restart: unless-stopped
+
+  # ---- PERFIL AISLADO (0 puertos publicados hacia 0.0.0.0) ----
+  tor:
+    image: osminogin/tor-simple:latest
+    profiles: ["aislado"]
+    expose:
+      - "9050"
+    restart: unless-stopped
+
+  headlessx:
+    build:
+      context: ../../SentinelIQ/docker
+      dockerfile: Dockerfile.headlessx
+    profiles: ["aislado"]
+    environment:
+      - HEADLESSX_API_KEY=${HEADLESSX_API_KEY}
+      - TOR_PROXY=socks5://tor:9050
+    expose:
+      - "38473"
+    depends_on:
+      - tor
+    restart: unless-stopped
+
+  newsloom:
+    image: node:22-alpine
+    profiles: ["aislado"]
+    working_dir: /app
+    volumes:
+      - ../newsloom:/app:ro
+    command: ["node", "server/index.js"]
+    expose:
+      - "3070"
+    restart: unless-stopped
+
+volumes:
+  pg_data:

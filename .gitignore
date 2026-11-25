@@ -1,0 +1,27 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Entorno y secretos (nunca subir al repo)
+.env
+.env.local
+*.key
+*.age
+data/evidencia/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Node / Newsloom
+node_modules/
+newsloom/node_modules/
+newsloom/output/
+newsloom/.cache/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/

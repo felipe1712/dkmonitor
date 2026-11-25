@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}{{ titulo }}{% endblock %}
+{% block content %}
+<div class="p-4 bg-white rounded shadow-sm border">
+  <h1 class="h3 mb-3">{{ titulo }}</h1>
+  <p class="text-muted mb-3">
+    Plataforma pública de seguimiento de incidentes de ciberseguridad en México y Latinoamérica,
+    con revisión humana obligatoria e historial de versiones inmutable.
+  </p>
+  <div class="alert alert-secondary mb-0">
+    <strong>Estado Fase 0:</strong> Esqueleto de API activo, esquema PostgreSQL 16 listo y Newsloom configurado para MX.
+  </div>
+</div>
+{% endblock %}

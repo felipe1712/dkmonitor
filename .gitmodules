@@ -1,0 +1,3 @@
+[submodule "newsloom"]
+	path = newsloom
+	url = https://github.com/JozefJarosciak/Newsloom.git

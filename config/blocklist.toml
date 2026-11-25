@@ -1,0 +1,30 @@
+# Lista de bloqueo dura — Reglas de Actuacion 4 y 5
+# Cualquier intento de habilitar estos proveedores o flujos en configuracion
+# debe fallar al iniciar el servicio (ver crates/comun/src/config.rs).
+
+[proveedores_bloqueados]
+# Regla 4: Prohibido integrar agregadores de credenciales o el flujo "Breach x Identity"
+# por riesgo legal, etico y de exposicion de datos personales/credenciales.
+nombres = [
+    "dehashed",
+    "snusbase",
+    "leakcheck",
+    "breachdirectory",
+    "breach_x_identity",
+    "breachxidentity",
+]
+motivo = "Regla de actuacion #4: Prohibida la integracion de bases de credenciales y el flujo Breach x Identity."
+
+[terminos_excluidos]
+# Regla 5: No incluir busquedas sobre carteles, extorsion o plazas (pertenecen a otro proyecto).
+palabras = [
+    "cartel",
+    "cjng",
+    "sinaloa",
+    "union tepito",
+    "cobro de piso",
+    "extorsion",
+    "plaza criminal",
+    "narcomenudeo",
+]
+motivo = "Regla de actuacion #5: Tematica de delincuencia organizada/plazas excluida de este proyecto."

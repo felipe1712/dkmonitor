@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Iniciar Sesión — Monitor de Brechas{% endblock %}
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-md-5">
+    <div class="card shadow-sm">
+      <div class="card-body p-4">
+        <h2 class="h4 mb-3">Acceso al Panel</h2>
+        {% if let Some(err) = error %}
+        <div class="alert alert-danger">{{ err }}</div>
+        {% endif %}
+        <form method="post" action="/auth/login">
+          <div class="mb-3">
+            <label for="email" class="form-label">Correo electrónico</label>
+            <input type="email" class="form-control" id="email" name="email" required>
+          </div>
+          <div class="mb-3">
+            <label for="password" class="form-label">Contraseña</label>
+            <input type="password" class="form-control" id="password" name="password" required>
+          </div>
+          <div class="mb-3">
+            <label for="totp" class="form-label">Código TOTP (obligatorio revisores/admin)</label>
+            <input type="text" class="form-control" id="totp" name="totp" inputmode="numeric" autocomplete="one-time-code">
+          </div>
+          <button type="submit" class="btn btn-dark w-100">Entrar</button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
