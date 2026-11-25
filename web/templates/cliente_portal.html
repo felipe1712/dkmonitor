@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Portal de Alertas B2B{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h1 class="h3 mb-0">Mis Alertas Aprobadas</h1>
+  <span class="badge bg-dark">{{ email }}</span>
+</div>
+<div class="bg-white rounded shadow-sm border p-3">
+  <table class="table mb-0">
+    <thead><tr><th>Fecha</th><th>Estado</th><th>Resumen</th></tr></thead>
+    <tbody>
+      {% for a in alertas %}
+      <tr><td>{{ a.0 }}</td><td><span class="badge bg-warning text-dark">{{ a.1 }}</span></td><td>{{ a.2 }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

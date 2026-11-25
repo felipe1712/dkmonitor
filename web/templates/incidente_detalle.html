@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}{{ incidente.victima }} — Ficha de Incidente{% endblock %}
+{% block content %}
+<div class="card shadow-sm mb-4">
+  <div class="card-body">
+    <h1 class="h3">{{ incidente.victima }}</h1>
+    <p class="text-muted mb-2">
+      <strong>Sector:</strong> {{ incidente.sector }} |
+      <strong>Grupo:</strong> {{ incidente.grupo }} |
+      <strong>Fecha:</strong> {{ incidente.fecha }} |
+      <strong>Volumen:</strong> {{ incidente.volumen }} |
+      <span class="badge bg-secondary">{{ incidente.estatus }}</span>
+    </p>
+    <p>{{ resumen_publico }}</p>
+    <h6>Tipos de datos expuestos</h6>
+    <p>{% for d in datos_expuestos %}<span class="badge bg-light text-dark border me-1">{{ d }}</span>{% endfor %}</p>
+  </div>
+</div>
+
+<div class="row g-3">
+  <div class="col-md-6">
+    <div class="card shadow-sm h-100">
+      <div class="card-header fw-bold">Cronología y Fuentes Públicas</div>
+      <div class="card-body">
+        <pre class="small bg-light p-2 rounded">{{ cronologia_json }}</pre>
+        <ul>
+          {% for url in fuentes_publicas %}
+          <li><a href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ url }}</a></li>
+          {% endfor %}
+        </ul>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-6">
+    <div class="card shadow-sm h-100">
+      <div class="card-header fw-bold">Historial Inmutable de Versiones</div>
+      <ul class="list-group list-group-flush">
+        {% for v in versiones %}
+        <li class="list-group-item">
+          <strong>v{{ v.version_num }}</strong> ({{ v.creado_en }}): {{ v.motivo_cambio }}
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+  </div>
+</div>
+{% endblock %}

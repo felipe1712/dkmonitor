@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     auth::{
         construir_set_cookie, firmar_cookie_sesion, verificar_password, verificar_totp,
-        AuthRevisor, SesionUsuario,
+        SesionUsuario,
     },
     EstadoApp,
 };
@@ -140,13 +140,6 @@ pub async fn login_submit(
         resp.headers_mut().insert(header::SET_COOKIE, hv);
     }
     resp
-}
-
-pub async fn panel_revision(AuthRevisor(sesion): AuthRevisor) -> impl IntoResponse {
-    Html(format!(
-        "<h1>Panel de Revisión</h1><p>Sesión activa: {}</p>",
-        sesion.email
-    ))
 }
 
 fn render_login_error(msg: &str) -> Response {

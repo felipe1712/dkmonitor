@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Rastreador Público de Incidentes — MX & LatAm{% endblock %}
+{% block content %}
+<h1 class="h3 mb-3">Rastreador Público de Incidentes</h1>
+<form class="row g-2 mb-4" method="get" action="/incidentes">
+  <div class="col-md-3">
+    <input type="text" class="form-control" name="sector" placeholder="Sector (ej. gobierno, salud)" value="{{ sector_filtro }}">
+  </div>
+  <div class="col-md-3">
+    <input type="text" class="form-control" name="grupo" placeholder="Grupo (ej. lockbit)" value="{{ grupo_filtro }}">
+  </div>
+  <div class="col-md-3">
+    <select class="form-select" name="estatus">
+      <option value="">Todos los estatus</option>
+      <option value="reportado_sin_confirmar" {% if estatus_filtro == "reportado_sin_confirmar" %}selected{% endif %}>Reportado sin confirmar</option>
+      <option value="confirmado" {% if estatus_filtro == "confirmado" %}selected{% endif %}>Confirmado</option>
+      <option value="en_disputa" {% if estatus_filtro == "en_disputa" %}selected{% endif %}>En disputa</option>
+      <option value="desmentido" {% if estatus_filtro == "desmentido" %}selected{% endif %}>Desmentido</option>
+    </select>
+  </div>
+  <div class="col-md-3">
+    <button type="submit" class="btn btn-dark w-100">Filtrar</button>
+  </div>
+</form>
+
+<div class="table-responsive bg-white rounded shadow-sm border">
+  <table class="table table-hover mb-0">
+    <thead class="table-dark">
+      <tr>
+        <th>Fecha</th>
+        <th>Víctima</th>
+        <th>Sector</th>
+        <th>Grupo</th>
+        <th>Volumen</th>
+        <th>Estatus</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for inc in incidentes %}
+      <tr>
+        <td>{{ inc.fecha }}</td>
+        <td><a href="/incidentes/{{ inc.slug }}">{{ inc.victima }}</a></td>
+        <td>{{ inc.sector }}</td>
+        <td>{{ inc.grupo }}</td>
+        <td>{{ inc.volumen }}</td>
+        <td><span class="badge bg-secondary">{{ inc.estatus }}</span></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

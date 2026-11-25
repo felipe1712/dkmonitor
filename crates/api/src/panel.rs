@@ -1,0 +1,352 @@
+use askama::Template;
+use axum::{
+    extract::{Form, Path, State},
+    http::StatusCode,
+    response::{Html, IntoResponse, Redirect},
+    Json,
+};
+use serde::{Deserialize, Serialize};
+use sqlx::Row;
+use uuid::Uuid;
+
+use crate::{
+    auth::{verificar_acceso_cliente, AuthCliente, AuthRevisor},
+    tracker::calcular_estatus_publicacion,
+    EstadoApp,
+};
+
+#[derive(Debug, Clone)]
+pub struct ItemRevisionView {
+    pub id: String,
+    pub tipo_item: String,
+    pub incidente_id: String,
+    pub senal_id: String,
+}
+
+#[derive(Template)]
+#[template(path = "panel.html")]
+struct PanelTemplate {
+    usuario_email: String,
+    pendientes: Vec<ItemRevisionView>,
+    boletin_html: String,
+}
+
+#[derive(Template)]
+#[template(path = "cliente_portal.html")]
+struct ClientePortalTemplate {
+    email: String,
+    alertas: Vec<(String, String, String)>,
+}
+
+pub async fn panel_revision(
+    AuthRevisor(sesion): AuthRevisor,
+    State(state): State<EstadoApp>,
+) -> impl IntoResponse {
+    let rows = sqlx::query(
+        r#"
+        SELECT id, tipo_item, incidente_id, senal_id, estado::text AS estado
+        FROM rastreador.cola_revision
+        WHERE estado = 'pendiente'
+        ORDER BY creado_en ASC
+        LIMIT 50
+        "#,
+    )
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
+
+    let pendientes = rows
+        .into_iter()
+        .map(|r| ItemRevisionView {
+            id: r.get::<Uuid, _>("id").to_string(),
+            tipo_item: r.get("tipo_item"),
+            incidente_id: r
+                .get::<Option<Uuid>, _>("incidente_id")
+                .map(|u| u.to_string())
+                .unwrap_or_default(),
+            senal_id: r
+                .get::<Option<Uuid>, _>("senal_id")
+                .map(|u| u.to_string())
+                .unwrap_or_default(),
+        })
+        .collect();
+
+    let boletin_html = generar_boletin_semanal(&state).await.unwrap_or_default();
+
+    let tpl = PanelTemplate {
+        usuario_email: sesion.email,
+        pendientes,
+        boletin_html,
+    };
+    match tpl.render() {
+        Ok(html) => Html(html).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct DecisionForm {
+    pub accion: String, // aprobar | rechazar | fusionar | aviso_previo
+    pub motivo: Option<String>,
+    pub fusionar_con_id: Option<String>,
+}
+
+pub async fn decidir_revision(
+    AuthRevisor(sesion): AuthRevisor,
+    State(state): State<EstadoApp>,
+    Path(rev_id): Path<Uuid>,
+    Form(form): Form<DecisionForm>,
+) -> impl IntoResponse {
+    let row = sqlx::query(
+        "SELECT tipo_item, incidente_id, senal_id FROM rastreador.cola_revision WHERE id = $1",
+    )
+    .bind(rev_id)
+    .fetch_optional(&state.pool)
+    .await;
+
+    let Ok(Some(r)) = row else {
+        return (StatusCode::NOT_FOUND, "Elemento de revision no encontrado").into_response();
+    };
+
+    let tipo_item: String = r.get("tipo_item");
+    let incidente_id: Option<Uuid> = r.get("incidente_id");
+    let senal_id: Option<Uuid> = r.get("senal_id");
+    let motivo = form
+        .motivo
+        .unwrap_or_else(|| format!("Decision '{}' por revisor", form.accion));
+
+    let nuevo_estado = match form.accion.as_str() {
+        "aprobar" => "aprobado",
+        "rechazar" => "rechazado",
+        "fusionar" => "fusionado",
+        _ => "aprobado",
+    };
+
+    let _ = sqlx::query(
+        r#"
+        UPDATE rastreador.cola_revision
+        SET estado = $1::rastreador.estado_revision,
+            revisor = $2,
+            decision = $3,
+            motivo = $4,
+            decidido_en = NOW()
+        WHERE id = $5
+        "#,
+    )
+    .bind(nuevo_estado)
+    .bind(sesion.usuario_id)
+    .bind(&form.accion)
+    .bind(&motivo)
+    .bind(rev_id)
+    .execute(&state.pool)
+    .await;
+
+    if form.accion == "aprobar" && tipo_item == "incidente" {
+        if let Some(inc_id) = incidente_id {
+            let fuentes_ind: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM rastreador.fuente_incidente WHERE incidente_id = $1 AND es_independiente = TRUE",
+            )
+            .bind(inc_id)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap_or(1);
+
+            let tiene_oficial: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM rastreador.fuente_incidente WHERE incidente_id = $1 AND tipo_fuente = 'comunicado_oficial')",
+            )
+            .bind(inc_id)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap_or(false);
+
+            let estatus_pub = calcular_estatus_publicacion(fuentes_ind, tiene_oficial);
+
+            let _ = sqlx::query(
+                r#"
+                UPDATE rastreador.incidente
+                SET publicado = TRUE, estatus = $1::rastreador.estatus_incidente, actualizado_en = NOW()
+                WHERE id = $2
+                "#,
+            )
+            .bind(estatus_pub)
+            .bind(inc_id)
+            .execute(&state.pool)
+            .await;
+
+            let next_ver: i32 = sqlx::query_scalar(
+                "SELECT coalesce(MAX(version_num), 0) + 1 FROM rastreador.incidente_version WHERE incidente_id = $1",
+            )
+            .bind(inc_id)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap_or(2);
+
+            let _ = sqlx::query(
+                r#"
+                INSERT INTO rastreador.incidente_version (incidente_id, version_num, snapshot, motivo_cambio, creado_por)
+                VALUES ($1, $2, $3, $4, $5)
+                "#,
+            )
+            .bind(inc_id)
+            .bind(next_ver)
+            .bind(serde_json::json!({ "estatus": estatus_pub, "publicado": true }))
+            .bind(&motivo)
+            .bind(sesion.usuario_id)
+            .execute(&state.pool)
+            .await;
+        }
+    } else if form.accion == "aprobar" && tipo_item == "alerta" {
+        if let Some(sid) = senal_id {
+            let _ = sqlx::query(
+                "UPDATE clientes.alerta SET estado = 'aprobada_para_envio', enviada_en = NOW() WHERE senal_id = $1 AND revision_id = $2",
+            )
+            .bind(sid)
+            .bind(rev_id)
+            .execute(&state.pool)
+            .await;
+        }
+    } else if form.accion == "fusionar" {
+        if let (Some(origen), Some(destino_str)) = (incidente_id, form.fusionar_con_id.as_deref()) {
+            if let Ok(destino) = Uuid::parse_str(destino_str.trim()) {
+                let _ = sqlx::query(
+                    "UPDATE rastreador.fuente_incidente SET incidente_id = $1 WHERE incidente_id = $2",
+                )
+                .bind(destino)
+                .bind(origen)
+                .execute(&state.pool)
+                .await;
+            }
+        }
+    }
+
+    let _ = sqlx::query(
+        "INSERT INTO auditoria.registro_evento (usuario_id, accion, recurso, recurso_id, detalle) VALUES ($1, $2, 'cola_revision', $3, $4)",
+    )
+    .bind(sesion.usuario_id)
+    .bind(&form.accion)
+    .bind(rev_id)
+    .bind(serde_json::json!({ "motivo": motivo }))
+    .execute(&state.pool)
+    .await;
+
+    Redirect::to("/panel").into_response()
+}
+
+pub async fn portal_cliente(
+    AuthCliente(sesion): AuthCliente,
+    State(state): State<EstadoApp>,
+) -> impl IntoResponse {
+    let Some(cid) = sesion.cliente_id else {
+        return (StatusCode::FORBIDDEN, "Usuario sin cliente asignado").into_response();
+    };
+    let rows = sqlx::query(
+        r#"
+        SELECT estado, resumen, creada_en::text AS fecha
+        FROM clientes.alerta
+        WHERE cliente_id = $1 AND estado = 'aprobada_para_envio'
+        ORDER BY creada_en DESC
+        LIMIT 50
+        "#,
+    )
+    .bind(cid)
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
+
+    let alertas = rows
+        .into_iter()
+        .map(|r| (r.get("fecha"), r.get("estado"), r.get("resumen")))
+        .collect();
+
+    let tpl = ClientePortalTemplate {
+        email: sesion.email,
+        alertas,
+    };
+    match tpl.render() {
+        Ok(html) => Html(html).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+#[derive(Serialize)]
+pub struct AlertaClienteApi {
+    pub resumen: String,
+    pub estado: String,
+}
+
+/// Endpoint API protegido contra IDOR: verifica que el `cliente_id` coincida con la sesion.
+pub async fn api_alertas_cliente(
+    AuthCliente(sesion): AuthCliente,
+    State(state): State<EstadoApp>,
+    Path(cliente_id): Path<Uuid>,
+) -> impl IntoResponse {
+    if let Err(code) = verificar_acceso_cliente(&sesion, cliente_id) {
+        return (code, "Acceso denegado a datos de otro cliente (IDOR)").into_response();
+    }
+    let rows = sqlx::query(
+        "SELECT resumen, estado FROM clientes.alerta WHERE cliente_id = $1 AND estado = 'aprobada_para_envio' ORDER BY creada_en DESC",
+    )
+    .bind(cliente_id)
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
+
+    let salida: Vec<AlertaClienteApi> = rows
+        .into_iter()
+        .map(|r| AlertaClienteApi {
+            resumen: r.get("resumen"),
+            estado: r.get("estado"),
+        })
+        .collect();
+    Json(salida).into_response()
+}
+
+/// Genera el boletin semanal HTML desde las fichas publicadas de los ultimos 7 dias (Listmonk + SES).
+pub async fn generar_boletin_semanal(state: &EstadoApp) -> anyhow::Result<String> {
+    let rows = sqlx::query(
+        r#"
+        SELECT v.nombre AS victima, s.nombre AS sector, i.estatus::text AS estatus, i.slug
+        FROM rastreador.incidente i
+        JOIN rastreador.entidad v ON v.id = i.victima_id
+        JOIN rastreador.entidad s ON s.id = i.sector_id
+        WHERE i.publicado = TRUE AND i.fecha_incidente >= NOW() - INTERVAL '7 days'
+        ORDER BY i.fecha_incidente DESC
+        LIMIT 30
+        "#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    let mut html = String::from("<h2>Boletín Semanal de Incidentes MX & LatAm</h2><ul>");
+    for r in rows {
+        let victima: String = r.get("victima");
+        let sector: String = r.get("sector");
+        let estatus: String = r.get("estatus");
+        html.push_str(&format!(
+            "<li><strong>{victima}</strong> ({sector}) — <em>{estatus}</em></li>"
+        ));
+    }
+    html.push_str("</ul>");
+    Ok(html)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::auth::SesionUsuario;
+    use comun::models::RolUsuario;
+
+    #[test]
+    fn proteccion_idor_entre_clientes() {
+        let cliente_a = Uuid::new_v4();
+        let cliente_b = Uuid::new_v4();
+        let sesion_a = SesionUsuario {
+            usuario_id: Uuid::new_v4(),
+            cliente_id: Some(cliente_a),
+            rol: RolUsuario::Cliente,
+            email: "a@empresa.mx".into(),
+        };
+        assert!(verificar_acceso_cliente(&sesion_a, cliente_a).is_ok());
+        assert_eq!(verificar_acceso_cliente(&sesion_a, cliente_b), Err(StatusCode::FORBIDDEN));
+    }
+}

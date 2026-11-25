@@ -140,6 +140,41 @@ pub fn construir_set_cookie(valor: &str, max_age_secs: i64) -> String {
 
 pub struct AuthRevisor(pub SesionUsuario);
 
+pub struct AuthCliente(pub SesionUsuario);
+
+/// Verifica proteccion contra IDOR: un cliente solo accede a su propio `cliente_id`.
+pub fn verificar_acceso_cliente(sesion: &SesionUsuario, target_cliente_id: Uuid) -> Result<(), StatusCode> {
+    if matches!(sesion.rol, RolUsuario::Revisor | RolUsuario::Admin) {
+        return Ok(());
+    }
+    match sesion.cliente_id {
+        Some(cid) if cid == target_cliente_id => Ok(()),
+        _ => Err(StatusCode::FORBIDDEN),
+    }
+}
+
+async fn extraer_sesion<S>(parts: &mut Parts, state: &S) -> Option<SesionUsuario>
+where
+    S: Send + Sync,
+    crate::EstadoApp: FromRef<S>,
+{
+    let app_state = crate::EstadoApp::from_ref(state);
+    let cookie_header = parts
+        .headers
+        .get(header::COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+
+    for par in cookie_header.split(';').map(str::trim) {
+        if let Some(val) = par.strip_prefix(&format!("{SESSION_COOKIE_NAME}=")) {
+            if let Ok(sesion) = verificar_cookie_sesion(val, &app_state.session_secret) {
+                return Some(sesion);
+            }
+        }
+    }
+    None
+}
+
 impl<S> FromRequestParts<S> for AuthRevisor
 where
     S: Send + Sync,
@@ -148,24 +183,31 @@ where
     type Rejection = Response;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        let app_state = crate::EstadoApp::from_ref(state);
-        let cookie_header = parts
-            .headers
-            .get(header::COOKIE)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("");
-
-        for par in cookie_header.split(';').map(str::trim) {
-            if let Some(val) = par.strip_prefix(&format!("{SESSION_COOKIE_NAME}=")) {
-                if let Ok(sesion) = verificar_cookie_sesion(val, &app_state.session_secret) {
-                    if matches!(sesion.rol, RolUsuario::Revisor | RolUsuario::Admin) {
-                        return Ok(AuthRevisor(sesion));
-                    }
-                    return Err((StatusCode::FORBIDDEN, "Rol insuficiente").into_response());
-                }
-            }
+        let Some(sesion) = extraer_sesion(parts, state).await else {
+            return Err((StatusCode::UNAUTHORIZED, "Autenticacion requerida").into_response());
+        };
+        if matches!(sesion.rol, RolUsuario::Revisor | RolUsuario::Admin) {
+            return Ok(AuthRevisor(sesion));
         }
-        Err((StatusCode::UNAUTHORIZED, "Autenticacion requerida").into_response())
+        Err((StatusCode::FORBIDDEN, "Rol insuficiente").into_response())
+    }
+}
+
+impl<S> FromRequestParts<S> for AuthCliente
+where
+    S: Send + Sync,
+    crate::EstadoApp: FromRef<S>,
+{
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let Some(sesion) = extraer_sesion(parts, state).await else {
+            return Err((StatusCode::UNAUTHORIZED, "Autenticacion requerida").into_response());
+        };
+        if matches!(sesion.rol, RolUsuario::Cliente | RolUsuario::Revisor | RolUsuario::Admin) {
+            return Ok(AuthCliente(sesion));
+        }
+        Err((StatusCode::FORBIDDEN, "Rol insuficiente").into_response())
     }
 }
 

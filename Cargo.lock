@@ -479,6 +479,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]
@@ -649,6 +650,7 @@ name = "extractor"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "comun",
  "serde",
  "serde_json",
@@ -656,6 +658,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]
@@ -3143,6 +3146,7 @@ name = "worker-senales"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "comun",
  "reqwest",
  "serde",
@@ -3151,6 +3155,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]

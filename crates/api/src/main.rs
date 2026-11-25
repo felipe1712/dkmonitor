@@ -1,5 +1,7 @@
 mod auth;
+mod panel;
 mod routes;
+mod tracker;
 
 use anyhow::Result;
 use axum::{
@@ -12,6 +14,7 @@ use sqlx::{postgres::PgPoolOptions, PgPool};
 use std::net::SocketAddr;
 use tower_http::{
     cors::CorsLayer,
+    limit::RequestBodyLimitLayer,
     set_header::SetResponseHeaderLayer,
     trace::TraceLayer,
 };
@@ -50,9 +53,17 @@ async fn main() -> Result<()> {
     let app = Router::new()
         .route("/healthz", get(routes::healthz))
         .route("/", get(routes::inicio))
+        .route("/incidentes", get(tracker::listar_incidentes))
+        .route("/incidentes/{slug}", get(tracker::detalle_incidente))
+        .route("/mapa", get(tracker::mapa_incidentes))
+        .route("/api/v1/incidentes", get(tracker::api_listar_incidentes))
         .route("/login", get(routes::login_form))
         .route("/auth/login", post(routes::login_submit))
-        .route("/panel", get(routes::panel_revision))
+        .route("/panel", get(panel::panel_revision))
+        .route("/panel/revision/{id}", post(panel::decidir_revision))
+        .route("/cliente", get(panel::portal_cliente))
+        .route("/api/v1/clientes/{id}/alertas", get(panel::api_alertas_cliente))
+        .layer(RequestBodyLimitLayer::new(1024 * 1024))
         .layer(SetResponseHeaderLayer::overriding(
             header::CONTENT_SECURITY_POLICY,
             csp,
