@@ -42,21 +42,33 @@ pub fn verificar_password(password: &str, hash_guardado: &str) -> bool {
 }
 
 pub fn verificar_totp(secreto_base32: &str, codigo: &str, issuer: &str, email: &str) -> bool {
-    let Ok(secret) = Secret::Encoded(secreto_base32.to_string()).to_bytes() else {
-        return false;
+    let secret = match Secret::Encoded(secreto_base32.trim().to_string()).to_bytes() {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::warn!("Error decodificando secreto TOTP: {e:?}");
+            return false;
+        }
     };
-    let Ok(totp) = TOTP::new(
+    let totp = match TOTP::new(
         Algorithm::SHA1,
         6,
-        1,
+        2, // tolerancia +-60s ante ligero desfase de reloj
         30,
         secret,
         Some(issuer.to_string()),
         email.to_string(),
-    ) else {
-        return false;
+    ) {
+        Ok(t) => t,
+        Err(e) => {
+            tracing::warn!("Error construyendo TOTP: {e:?}");
+            return false;
+        }
     };
-    totp.check_current(codigo.trim()).unwrap_or(false)
+    let ok = totp.check_current(codigo.trim()).unwrap_or(false);
+    if !ok {
+        tracing::warn!("Codigo TOTP rechazado para {email} (revisar hora UTC del servidor)");
+    }
+    ok
 }
 
 /// Firma un token de sesion simple HMAC-SHA256: `uid|cid|rol|exp|sig`
@@ -240,5 +252,20 @@ mod tests {
         let verificada = verificar_cookie_sesion(&token, "secreto_de_prueba").unwrap();
         assert_eq!(verificada.usuario_id, sesion.usuario_id);
         assert_eq!(verificada.rol, RolUsuario::Revisor);
+
+        let sec = Secret::generate_secret().to_encoded().to_string();
+        let bytes = Secret::Encoded(sec.clone()).to_bytes().unwrap();
+        let totp = TOTP::new(
+            Algorithm::SHA1,
+            6,
+            2,
+            30,
+            bytes,
+            Some("SecureRadar".into()),
+            "admin@sentineliq.com.mx".into(),
+        )
+        .unwrap();
+        let code = totp.generate_current().unwrap();
+        assert!(verificar_totp(&sec, &code, "SecureRadar", "admin@sentineliq.com.mx"));
     }
 }
