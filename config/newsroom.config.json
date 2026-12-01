@@ -1,0 +1,56 @@
+{
+  "site": {
+    "name": "Monitor de Ciberseguridad MX",
+    "domain": "noticias.monitorbrechas.local",
+    "url": "http://127.0.0.1:3070",
+    "wordmark": "MONITOR CIBER MX",
+    "watermark": "monitorbrechas.local",
+    "tagline": {
+      "en": "Cybersecurity incident intelligence for Mexico and LatAm.",
+      "es": "Inteligencia de incidentes de ciberseguridad en México y LatAm."
+    },
+    "adminEmail": "editor@monitorbrechas.local",
+    "contactEmail": "",
+    "gaMeasurementId": "",
+    "accent": ["#0d1b2a", "#1b263b", "#d62828"],
+    "pronunciation": {
+      "en": {},
+      "es": {}
+    }
+  },
+  "edition": {
+    "code": "es",
+    "name": "Spanish (Mexico)",
+    "nativeName": "Español (México)",
+    "locale": "es-MX",
+    "pack": "languages/es.json"
+  },
+  "region": {
+    "country": "MX",
+    "name": "Mexico",
+    "localName": "México",
+    "adjective": "Mexican",
+    "localAdjective": "mexicanas",
+    "capital": "Ciudad de México",
+    "timeZone": "America/Mexico_City",
+    "domesticTlds": ["mx", "gob.mx"]
+  },
+  "settings": {
+    "autoPublish": false
+  },
+  "seed": {
+    "sources": [
+      { "name": "BleepingComputer", "kind": "rss", "url": "https://www.bleepingcomputer.com/feed/", "section": "world" },
+      { "name": "The Hacker News", "kind": "rss", "url": "https://feeds.feedburner.com/TheHackersNews", "section": "world" },
+      { "name": "Krebs on Security", "kind": "rss", "url": "https://krebsonsecurity.com/feed/", "section": "world" },
+      { "name": "SecurityWeek", "kind": "rss", "url": "https://www.securityweek.com/feed/", "section": "world" },
+      { "name": "CISA Advisories", "kind": "rss", "url": "https://www.cisa.gov/cybersecurity-advisories/all.xml", "section": "world" },
+      { "name": "ESET WeLiveSecurity ES", "kind": "rss", "url": "https://www.welivesecurity.com/es/rss/", "section": "latam" },
+      { "name": "UNA-AL-DIA Hispasec", "kind": "rss", "url": "https://unaaldia.hispasec.com/feed", "section": "latam" },
+      { "name": "Seguridad UNAM-CERT", "kind": "rss", "url": "https://www.cert.org.mx/rss.xml", "section": "home" },
+      { "name": "Xataka Mexico Seguridad", "kind": "rss", "url": "https://www.xataka.com.mx/tag/ciberseguridad/rss2.xml", "section": "home" },
+      { "name": "El Economista Tecnologia", "kind": "rss", "url": "https://www.eleconomista.com.mx/rss/tecnologia", "section": "home" }
+    ]
+  },
+  "prompts": {}
+}

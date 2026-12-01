@@ -99,6 +99,7 @@ services:
     working_dir: /app
     volumes:
       - ../newsloom:/app:ro
+      - ../config/newsroom.config.json:/app/newsroom.config.json:ro
     command: ["node", "server/index.js"]
     expose:
       - "3070"
