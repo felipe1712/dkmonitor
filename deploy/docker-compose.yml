@@ -98,8 +98,12 @@ services:
       dockerfile: deploy/Dockerfile.newsloom
     container_name: sr_newsloom
     profiles: ["aislado"]
+    env_file: ../.env
     expose:
       - "3070"
+    depends_on:
+      postgres:
+        condition: service_healthy
     restart: unless-stopped
 
   worker-senales:

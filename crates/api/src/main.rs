@@ -43,6 +43,14 @@ async fn main() -> Result<()> {
         .connect(&cfg.database_url)
         .await?;
 
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("crear-admin") {
+        let email = args.get(2).expect("Uso: api crear-admin <email> <password>");
+        let password = args.get(3).expect("Uso: api crear-admin <email> <password>");
+        crear_usuario_admin(&pool, email, password, &cfg.totp_issuer).await?;
+        return Ok(());
+    }
+
     let state = EstadoApp {
         pool,
         session_secret: cfg.session_secret,
@@ -94,5 +102,41 @@ async fn main() -> Result<()> {
     tracing::info!("API escuchando en http://{addr}");
     let listener = tokio::net::TcpListener::bind(addr).await?;
     axum::serve(listener, app).await?;
+    Ok(())
+}
+
+async fn crear_usuario_admin(
+    pool: &PgPool,
+    email: &str,
+    password: &str,
+    issuer: &str,
+) -> Result<()> {
+    let email_norm = email.trim().to_lowercase();
+    let hash = auth::hash_password(password)?;
+    let secret = totp_rs::Secret::generate_secret().to_encoded().to_string();
+
+    sqlx::query(
+        r#"
+        INSERT INTO clientes.usuario (email, password_hash, totp_secret_cifrado, totp_habilitado, rol, activo)
+        VALUES ($1, $2, $3, TRUE, 'admin', TRUE)
+        ON CONFLICT (email) DO UPDATE
+        SET password_hash = EXCLUDED.password_hash,
+            totp_secret_cifrado = EXCLUDED.totp_secret_cifrado,
+            totp_habilitado = TRUE,
+            rol = 'admin',
+            activo = TRUE
+        "#,
+    )
+    .bind(&email_norm)
+    .bind(&hash)
+    .bind(&secret)
+    .execute(pool)
+    .await?;
+
+    println!("=== Usuario admin creado/actualizado ===");
+    println!("Email:   {email_norm}");
+    println!("Issuer:  {issuer}");
+    println!("Secreto: {secret}");
+    println!("OTPAuth: otpauth://totp/{issuer}:{email_norm}?secret={secret}&issuer={issuer}");
     Ok(())
 }

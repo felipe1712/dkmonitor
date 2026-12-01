@@ -23,7 +23,6 @@ pub struct SesionUsuario {
     pub email: String,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn hash_password(password: &str) -> Result<String> {
     let salt = SaltString::generate(&mut rand::thread_rng());
     let argon2 = Argon2::default();
