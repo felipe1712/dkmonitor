@@ -1,17 +1,20 @@
 mod auth;
 mod panel;
+mod ratelimit;
 mod routes;
 mod tracker;
 
 use anyhow::Result;
 use axum::{
     http::{header, HeaderValue, Method},
+    middleware,
     routing::{get, post},
     Router,
 };
 use comun::ConfiguracionApp;
+use ratelimit::{rate_limit_middleware, RateLimiter};
 use sqlx::{postgres::PgPoolOptions, PgPool};
-use std::net::SocketAddr;
+use std::{net::SocketAddr, time::Duration};
 use tower_http::{
     cors::CorsLayer,
     limit::RequestBodyLimitLayer,
@@ -50,6 +53,8 @@ async fn main() -> Result<()> {
         "default-src 'self'; script-src 'self'; style-src 'self' https://cdn.jsdelivr.net; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
     );
 
+    let limiter = RateLimiter::new(120, Duration::from_secs(60));
+
     let app = Router::new()
         .route("/healthz", get(routes::healthz))
         .route("/", get(routes::inicio))
@@ -63,6 +68,7 @@ async fn main() -> Result<()> {
         .route("/panel/revision/{id}", post(panel::decidir_revision))
         .route("/cliente", get(panel::portal_cliente))
         .route("/api/v1/clientes/{id}/alertas", get(panel::api_alertas_cliente))
+        .layer(middleware::from_fn_with_state(limiter, rate_limit_middleware))
         .layer(RequestBodyLimitLayer::new(1024 * 1024))
         .layer(SetResponseHeaderLayer::overriding(
             header::CONTENT_SECURITY_POLICY,
