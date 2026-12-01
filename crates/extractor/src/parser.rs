@@ -87,18 +87,67 @@ pub fn extraer_borrador(historia: &HistoriaEntrada) -> BorradorIncidente {
     }
 }
 
+const PALABRAS_CIBERSEGURIDAD: &[&str] = &[
+    "ransomware",
+    "breach",
+    "brecha",
+    "filtracion",
+    "filtración",
+    "fuga de datos",
+    "ciberataque",
+    "cyberattack",
+    "ciberseguridad",
+    "cybersecurity",
+    "malware",
+    "phishing",
+    "vulnerabilidad",
+    "cve-",
+    "zero-day",
+    "data leak",
+    "infosec",
+    "hackeo",
+    "hacked",
+    "ddos",
+    "credenciales",
+    "lockbit",
+    "akira",
+    "ransomhub",
+    "exploit",
+];
+
+/// Verifica que la historia trate realmente de ciberseguridad/brechas antes de crear ficha.
+pub fn es_relevante_ciberseguridad(historia: &HistoriaEntrada) -> bool {
+    let texto = format!(
+        "{} {} {}",
+        historia.titulo,
+        historia.resumen.as_deref().unwrap_or(""),
+        historia.cuerpo
+    )
+    .to_lowercase();
+    PALABRAS_CIBERSEGURIDAD.iter().any(|p| texto.contains(p))
+}
+
+fn contiene_palabra(lower: &str, pista: &str) -> bool {
+    if pista.contains(' ') || pista.contains('.') {
+        return lower.contains(pista);
+    }
+    lower
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|tok| tok == pista)
+}
+
 fn detectar_sector(lower: &str) -> String {
     let mapa = [
         ("gobierno", &["gob.mx", "secretaria", "municipio", "ayuntamiento", "gobierno", "sat", "imss"][..]),
         ("financiero", &["banco", "fintech", "spei", "financiera", "seguros", "cnbv"]),
         ("salud", &["hospital", "clinica", "salud", "farmacia", "issste"]),
         ("energia", &["pemex", "cfe", "energia", "electrica", "petroleo"]),
-        ("telecomunicaciones", &["telecom", "telcel", "telmex", "att", "movistar", "isp"]),
-        ("educacion", &["universidad", "unam", "ipn", "tec", "educacion", "escuela"]),
+        ("telecomunicaciones", &["telecom", "telcel", "telmex", "at&t", "movistar", "isp"]),
+        ("educacion", &["universidad", "unam", "ipn", "educacion", "escuela"]),
         ("retail", &["tienda", "retail", "comercio", "ecommerce", "supermercado"]),
     ];
     for (sector, pistas) in mapa {
-        if pistas.iter().any(|p| lower.contains(p)) {
+        if pistas.iter().any(|p| contiene_palabra(lower, p)) {
             return sector.to_string();
         }
     }
@@ -197,5 +246,18 @@ mod tests {
         assert_eq!(b.volumen_declarado.as_deref(), Some("120 GB"));
         assert!(b.tipo_dato_expuesto.contains(&"datos_personales".to_string()));
         assert_eq!(b.estatus, EstatusIncidente::ReportadoSinConfirmar);
+        assert!(es_relevante_ciberseguridad(&h));
+
+        let geopolitica = HistoriaEntrada {
+            id: uuid::Uuid::new_v4(),
+            newsloom_id: "nl-002".into(),
+            titulo: "Mines or missiles?: Strait of Hormuz".into(),
+            resumen: Some("Vessels hit in battle".into()),
+            cuerpo: "Maritime news...".into(),
+            fuente_nombre: "MiddleEastEye".into(),
+            fuente_url: "https://ejemplo.com/nota".into(),
+            publicada_en: Utc::now(),
+        };
+        assert!(!es_relevante_ciberseguridad(&geopolitica));
     }
 }

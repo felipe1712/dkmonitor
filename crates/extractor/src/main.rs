@@ -2,7 +2,7 @@ mod parser;
 
 use anyhow::Result;
 use comun::ConfiguracionApp;
-use parser::{extraer_borrador, slugificar, HistoriaEntrada};
+use parser::{es_relevante_ciberseguridad, extraer_borrador, slugificar, HistoriaEntrada};
 use serde_json::json;
 use sqlx::{postgres::PgPoolOptions, PgPool, Row};
 use std::time::Duration;
@@ -58,6 +58,14 @@ pub async fn procesar_lote(pool: &PgPool) -> Result<usize> {
             fuente_url: r.get("fuente_url"),
             publicada_en: r.get("publicada_en"),
         };
+
+        if !es_relevante_ciberseguridad(&historia) {
+            sqlx::query("UPDATE noticias.historia SET procesada_extractor = TRUE WHERE id = $1")
+                .bind(historia.id)
+                .execute(pool)
+                .await?;
+            continue;
+        }
 
         let borrador = extraer_borrador(&historia);
         let mut tx = pool.begin().await?;
