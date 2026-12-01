@@ -301,7 +301,7 @@ pub async fn api_alertas_cliente(
     Json(salida).into_response()
 }
 
-/// Genera el boletin semanal HTML desde las fichas publicadas de los ultimos 7 dias (Listmonk + SES).
+/// Genera el boletin semanal HTML desde las fichas publicadas de los ultimos 7 dias.
 pub async fn generar_boletin_semanal(state: &EstadoApp) -> anyhow::Result<String> {
     let rows = sqlx::query(
         r#"
@@ -328,6 +328,65 @@ pub async fn generar_boletin_semanal(state: &EstadoApp) -> anyhow::Result<String
     }
     html.push_str("</ul>");
     Ok(html)
+}
+
+/// Envia el boletin semanal usando la API transaccional de Brevo (`BREVO_API_KEY`).
+pub async fn enviar_boletin_brevo(
+    AuthRevisor(sesion): AuthRevisor,
+    State(state): State<EstadoApp>,
+) -> impl IntoResponse {
+    let Ok(api_key) = std::env::var("BREVO_API_KEY").map(|s| s.trim().to_string()) else {
+        return (StatusCode::BAD_REQUEST, "Falta BREVO_API_KEY en .env").into_response();
+    };
+    if api_key.is_empty() {
+        return (StatusCode::BAD_REQUEST, "BREVO_API_KEY esta vacia").into_response();
+    }
+    let sender_email = std::env::var("BREVO_SENDER_EMAIL")
+        .unwrap_or_else(|_| "boletin@sentineliq.com.mx".into());
+    let sender_name = std::env::var("BREVO_SENDER_NAME").unwrap_or_else(|_| "SecureRadar".into());
+    let recipient = std::env::var("BREVO_RECIPIENT_EMAIL")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| sesion.email.clone());
+
+    let html = generar_boletin_semanal(&state).await.unwrap_or_default();
+    let payload = serde_json::json!({
+        "sender": { "name": sender_name, "email": sender_email },
+        "to": [{ "email": recipient }],
+        "subject": "SecureRadar — Boletín Semanal de Incidentes MX & LatAm",
+        "htmlContent": html
+    });
+
+    let client = reqwest::Client::new();
+    let res = client
+        .post("https://api.brevo.com/v3/smtp/email")
+        .header("api-key", api_key)
+        .json(&payload)
+        .send()
+        .await;
+
+    match res {
+        Ok(r) if r.status().is_success() => {
+            let _ = sqlx::query(
+                "INSERT INTO auditoria.registro_evento (usuario_id, accion, recurso, detalle) VALUES ($1, 'enviar_boletin_brevo', 'boletin', $2)",
+            )
+            .bind(sesion.usuario_id)
+            .bind(serde_json::json!({ "destinatario": recipient }))
+            .execute(&state.pool)
+            .await;
+            Redirect::to("/panel").into_response()
+        }
+        Ok(r) => (
+            StatusCode::BAD_GATEWAY,
+            format!("Brevo rechazo el envio: HTTP {}", r.status()),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::BAD_GATEWAY,
+            format!("Error conectando con Brevo: {e}"),
+        )
+            .into_response(),
+    }
 }
 
 #[cfg(test)]

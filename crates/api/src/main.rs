@@ -74,6 +74,7 @@ async fn main() -> Result<()> {
         .route("/auth/login", post(routes::login_submit))
         .route("/panel", get(panel::panel_revision))
         .route("/panel/revision/{id}", post(panel::decidir_revision))
+        .route("/panel/boletin/enviar", post(panel::enviar_boletin_brevo))
         .route("/cliente", get(panel::portal_cliente))
         .route("/api/v1/clientes/{id}/alertas", get(panel::api_alertas_cliente))
         .layer(middleware::from_fn_with_state(limiter, rate_limit_middleware))
