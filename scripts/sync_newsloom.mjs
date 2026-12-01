@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { existsSync } from "node:fs";
 import pg from "pg";
 
-const dbPath = process.env.NEWSLOOM_DB || "/app/data/newsroom.db";
+const dbPath = process.env.NEWSLOOM_DB || process.env.SN_DB || "/app/.cache/studio.sqlite";
 const pgUrl = process.env.DATABASE_URL;
 
 if (!pgUrl) {
