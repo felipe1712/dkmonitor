@@ -16,6 +16,16 @@ const PAISES_LATAM: &[&str] = &[
     "hn", "honduras", "ni", "nicaragua", "do", "dominican", ".gob.mx", ".com.mx", ".edu.mx",
 ];
 
+const CONSULTAS_DEFAULT_MX: &[&str] = &[
+    "mexico breach",
+    "mexico database",
+    ".gob.mx",
+    ".com.mx",
+    "cdmx",
+    "pemex",
+    "imss",
+];
+
 #[derive(Debug, Deserialize)]
 struct VictimaRansomwareLive {
     #[serde(alias = "post_title")]
@@ -85,6 +95,13 @@ async fn ciclo_senales(
     intelx_key: Option<&str>,
 ) -> Result<()> {
     recolectar_ransomware_live(pool, http).await?;
+
+    // Consultas base de Mexico en Ahmia (no van a IntelX porque Regla 6 exige autorizacion firmada)
+    for consulta in CONSULTAS_DEFAULT_MX {
+        if blocklist.validar_consulta(consulta).is_ok() {
+            let _ = consultar_ahmia(pool, http, consulta).await;
+        }
+    }
 
     let selectores = sqlx::query(
         r#"
@@ -194,8 +211,75 @@ async fn consultar_ahmia(pool: &PgPool, http: &Client, query: &str) -> Result<()
         .bind(format!("Ahmia inaccesible ({motivo}): {query}"))
         .execute(pool)
         .await?;
+        return Ok(());
+    }
+
+    for (titulo, url) in extraer_resultados_ahmia(&cuerpo).into_iter().take(10) {
+        let url_hash = hash_sha256_hex(url.as_bytes());
+        let titulo_limpio = format!("[Ahmia: {query}] {titulo}");
+        let senal_id: Option<uuid::Uuid> = sqlx::query_scalar(
+            r#"
+            INSERT INTO senales.senal (fuente, url_onion_hash, titulo, victima_mencionada, estado_acceso)
+            VALUES ('ahmia', $1, $2, $3, 'ok')
+            ON CONFLICT (fuente, url_onion_hash, titulo) DO NOTHING
+            RETURNING id
+            "#,
+        )
+        .bind(url_hash)
+        .bind(&titulo_limpio)
+        .bind(query)
+        .fetch_optional(pool)
+        .await?;
+
+        if let Some(sid) = senal_id {
+            sqlx::query(
+                "INSERT INTO rastreador.cola_revision (tipo_item, senal_id, estado) VALUES ('senal', $1, 'pendiente')",
+            )
+            .bind(sid)
+            .execute(pool)
+            .await?;
+        }
     }
     Ok(())
+}
+
+/// Extrae pares (titulo, url_onion) desde resultados HTML de Ahmia sin almacenar enlaces .onion en texto claro.
+fn extraer_resultados_ahmia(html: &str) -> Vec<(String, String)> {
+    let mut salida = Vec::new();
+    for bloque in html.split("class=\"result\"").skip(1) {
+        let url = bloque
+            .split("href=\"")
+            .nth(1)
+            .and_then(|s| s.split('"').next())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let titulo_raw = bloque
+            .split("<h4>")
+            .nth(1)
+            .and_then(|s| s.split("</h4>").next())
+            .unwrap_or("Resultado .onion")
+            .trim();
+        let titulo = limpiar_tags_html(titulo_raw);
+        if !url.is_empty() && !titulo.is_empty() {
+            salida.push((titulo, url));
+        }
+    }
+    salida
+}
+
+fn limpiar_tags_html(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut inside = false;
+    for ch in s.chars() {
+        match ch {
+            '<' => inside = true,
+            '>' => inside = false,
+            _ if !inside => out.push(ch),
+            _ => {}
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Regla 6: Consultas a IntelX solo con `autorizacion_firmada_en` no nula.
@@ -284,5 +368,18 @@ mod tests {
         let res = consultar_intelx_autorizado(&pool, &http, "key_test", "empresa.mx", false).await;
         assert!(res.is_err());
         assert!(res.unwrap_err().to_string().contains("Regla 6"));
+    }
+
+    #[test]
+    fn extrae_resultados_ahmia_limpios() {
+        let html = r#"
+        <li class="result">
+          <h4><a href="http://ejemplo1234.onion/leak">Base gob.mx filtrada</a></h4>
+          <p>Snippet</p>
+        </li>"#;
+        let res = extraer_resultados_ahmia(html);
+        assert_eq!(res.len(), 1);
+        assert_eq!(res[0].0, "Base gob.mx filtrada");
+        assert_eq!(res[0].1, "http://ejemplo1234.onion/leak");
     }
 }
