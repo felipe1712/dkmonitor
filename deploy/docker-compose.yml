@@ -1,11 +1,15 @@
+name: secureradar
+
 # Dos perfiles estrictamente separados:
-#   docker compose --profile publico up -d
-#   docker compose --profile aislado up -d
+#   docker compose -f deploy/docker-compose.yml --profile publico up -d --build
+#   docker compose -f deploy/docker-compose.yml --profile aislado up -d --build
 # Ningun puerto del perfil aislado ni de Python/Node queda expuesto a internet.
+# Puertos host ajustados para no chocar con urbanwatch (5438, 8100, 8101, 38473) ni host Postgres (5432).
 
 services:
   postgres:
     image: postgres:16-alpine
+    container_name: sr_postgres
     profiles: ["publico", "aislado"]
     environment:
       POSTGRES_DB: monitor_brechas
@@ -15,7 +19,7 @@ services:
       - pg_data:/var/lib/postgresql/data
       - ../migrations:/docker-entrypoint-initdb.d:ro
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:5439:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d monitor_brechas"]
       interval: 10s
@@ -27,13 +31,14 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.api
+    container_name: sr_api
     profiles: ["publico"]
     env_file: ../.env
     environment:
       - API_HOST=0.0.0.0
       - API_PORT=8080
-    expose:
-      - "8080"
+    ports:
+      - "127.0.0.1:8088:8080"
     depends_on:
       postgres:
         condition: service_healthy
@@ -41,6 +46,7 @@ services:
 
   caddy:
     image: caddy:2-alpine
+    container_name: sr_caddy
     profiles: ["publico"]
     ports:
       - "80:80"
@@ -55,9 +61,10 @@ services:
 
   listmonk:
     image: listmonk/listmonk:latest
+    container_name: sr_listmonk
     profiles: ["publico"]
     ports:
-      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9000"
     depends_on:
       postgres:
         condition: service_healthy
@@ -66,18 +73,18 @@ services:
   # ---- PERFIL AISLADO (0 puertos publicados hacia 0.0.0.0) ----
   tor:
     image: osminogin/tor-simple:latest
+    container_name: sr_tor
     profiles: ["aislado"]
     expose:
       - "9050"
     restart: unless-stopped
 
   headlessx:
-    build:
-      context: ../../SentinelIQ/docker
-      dockerfile: Dockerfile.headlessx
+    image: urbanwatch-headlessx
+    container_name: sr_headlessx
     profiles: ["aislado"]
     environment:
-      - HEADLESSX_API_KEY=${HEADLESSX_API_KEY}
+      - HEADLESSX_API_KEY=${HEADLESSX_API_KEY:-hx_secret_key_2026}
       - TOR_PROXY=socks5://tor:9050
     expose:
       - "38473"
@@ -87,6 +94,7 @@ services:
 
   newsloom:
     image: node:22-alpine
+    container_name: sr_newsloom
     profiles: ["aislado"]
     working_dir: /app
     volumes:
@@ -94,6 +102,49 @@ services:
     command: ["node", "server/index.js"]
     expose:
       - "3070"
+    restart: unless-stopped
+
+  worker-senales:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.workers
+    container_name: sr_worker_senales
+    profiles: ["aislado"]
+    env_file: ../.env
+    environment:
+      - TOR_SOCKS_PROXY=socks5h://tor:9050
+    command: ["worker-senales"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      tor:
+        condition: service_started
+    restart: unless-stopped
+
+  extractor:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.workers
+    container_name: sr_extractor
+    profiles: ["aislado"]
+    env_file: ../.env
+    command: ["extractor"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  correlacion:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.workers
+    container_name: sr_correlacion
+    profiles: ["aislado"]
+    env_file: ../.env
+    command: ["correlacion"]
+    depends_on:
+      postgres:
+        condition: service_healthy
     restart: unless-stopped
 
 volumes:

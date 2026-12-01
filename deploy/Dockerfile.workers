@@ -1,0 +1,15 @@
+FROM rust:1.83-alpine AS builder
+WORKDIR /app
+RUN apk add --no-cache musl-dev
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
+COPY web ./web
+RUN cargo build --release --bin worker-senales --bin extractor --bin correlacion
+
+FROM alpine:3.20
+WORKDIR /app
+RUN apk add --no-cache ca-certificates
+COPY --from=builder /app/target/release/worker-senales /usr/local/bin/worker-senales
+COPY --from=builder /app/target/release/extractor /usr/local/bin/extractor
+COPY --from=builder /app/target/release/correlacion /usr/local/bin/correlacion
+COPY config ./config
