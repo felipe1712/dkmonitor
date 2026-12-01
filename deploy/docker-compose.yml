@@ -93,14 +93,11 @@ services:
     restart: unless-stopped
 
   newsloom:
-    image: node:22-alpine
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.newsloom
     container_name: sr_newsloom
     profiles: ["aislado"]
-    working_dir: /app
-    volumes:
-      - ../newsloom:/app:ro
-      - ../config/newsroom.config.json:/app/newsroom.config.json:ro
-    command: ["node", "server/index.js"]
     expose:
       - "3070"
     restart: unless-stopped
