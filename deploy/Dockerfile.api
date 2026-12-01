@@ -1,13 +1,14 @@
-FROM rust:1.83-alpine AS builder
+FROM rust:alpine AS builder
 WORKDIR /app
 RUN apk add --no-cache musl-dev
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY web ./web
-RUN cargo build --release --bin api
+RUN cargo build --release --locked --bin api
 
 FROM alpine:3.20
 WORKDIR /app
+RUN apk add --no-cache ca-certificates
 COPY --from=builder /app/target/release/api /usr/local/bin/api
 COPY config ./config
 EXPOSE 8080
