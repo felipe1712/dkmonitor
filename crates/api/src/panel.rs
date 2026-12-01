@@ -5,13 +5,14 @@ use axum::{
     response::{Html, IntoResponse, Redirect},
     Json,
 };
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
 use uuid::Uuid;
 
 use crate::{
     auth::{verificar_acceso_cliente, AuthCliente, AuthRevisor},
-    tracker::calcular_estatus_publicacion,
+    tracker::{calcular_estatus_publicacion, sanitizar_url_publica},
     EstadoApp,
 };
 
@@ -19,8 +20,15 @@ use crate::{
 pub struct ItemRevisionView {
     pub id: String,
     pub tipo_item: String,
-    pub incidente_id: String,
-    pub senal_id: String,
+    pub fuente: String,
+    pub titulo: String,
+    pub victima: String,
+    pub sector: String,
+    pub grupo: String,
+    pub detalle: String,
+    pub fecha: String,
+    pub url_publica: String,
+    pub evidencia_hash: String,
 }
 
 #[derive(Template)]
@@ -44,10 +52,39 @@ pub async fn panel_revision(
 ) -> impl IntoResponse {
     let rows = sqlx::query(
         r#"
-        SELECT id, tipo_item, incidente_id, senal_id, estado::text AS estado
-        FROM rastreador.cola_revision
-        WHERE estado = 'pendiente'
-        ORDER BY creado_en ASC
+        SELECT
+            cr.id,
+            cr.tipo_item,
+            cr.creado_en,
+            coalesce(s.fuente, 'noticia') AS fuente,
+            coalesce(s.titulo, v_inc.nombre, 'Sin titulo') AS titulo,
+            coalesce(s.victima_mencionada, v_inc.nombre, 'No especificada') AS victima,
+            coalesce(sec_inc.nombre, 'otro') AS sector,
+            coalesce(s.vendedor, grp_inc.nombre, 'No atribuido') AS grupo,
+            coalesce(
+                NULLIF(concat_ws(' | ',
+                    CASE WHEN s.volumen_declarado IS NOT NULL THEN 'Vol: ' || s.volumen_declarado END,
+                    CASE WHEN s.conteo_hallazgos IS NOT NULL THEN 'Hallazgos: ' || s.conteo_hallazgos::text END,
+                    CASE WHEN s.estado_acceso IS NOT NULL AND s.estado_acceso <> 'ok' THEN 'Acceso: ' || s.estado_acceso END
+                ), ''),
+                inc.resumen_publico,
+                'Sin detalle adicional'
+            ) AS detalle,
+            coalesce(
+                (SELECT fi.url_publica FROM rastreador.fuente_incidente fi
+                 WHERE fi.incidente_id = cr.incidente_id AND fi.url_publica IS NOT NULL LIMIT 1),
+                ''
+            ) AS url_publica,
+            coalesce(ev.hash_sha256, '') AS evidencia_hash
+        FROM rastreador.cola_revision cr
+        LEFT JOIN senales.senal s ON s.id = cr.senal_id
+        LEFT JOIN senales.evidencia ev ON ev.id = s.evidencia_id
+        LEFT JOIN rastreador.incidente inc ON inc.id = cr.incidente_id
+        LEFT JOIN rastreador.entidad v_inc ON v_inc.id = inc.victima_id
+        LEFT JOIN rastreador.entidad sec_inc ON sec_inc.id = inc.sector_id
+        LEFT JOIN rastreador.entidad grp_inc ON grp_inc.id = inc.grupo_amenaza_id
+        WHERE cr.estado = 'pendiente'
+        ORDER BY cr.creado_en DESC
         LIMIT 50
         "#,
     )
@@ -57,17 +94,22 @@ pub async fn panel_revision(
 
     let pendientes = rows
         .into_iter()
-        .map(|r| ItemRevisionView {
-            id: r.get::<Uuid, _>("id").to_string(),
-            tipo_item: r.get("tipo_item"),
-            incidente_id: r
-                .get::<Option<Uuid>, _>("incidente_id")
-                .map(|u| u.to_string())
-                .unwrap_or_default(),
-            senal_id: r
-                .get::<Option<Uuid>, _>("senal_id")
-                .map(|u| u.to_string())
-                .unwrap_or_default(),
+        .map(|r| {
+            let fecha: DateTime<Utc> = r.get("creado_en");
+            let url_raw: String = r.get("url_publica");
+            ItemRevisionView {
+                id: r.get::<Uuid, _>("id").to_string(),
+                tipo_item: r.get("tipo_item"),
+                fuente: r.get("fuente"),
+                titulo: r.get("titulo"),
+                victima: r.get("victima"),
+                sector: r.get("sector"),
+                grupo: r.get("grupo"),
+                detalle: r.get("detalle"),
+                fecha: fecha.format("%Y-%m-%d %H:%M UTC").to_string(),
+                url_publica: sanitizar_url_publica(&url_raw).unwrap_or_default(),
+                evidencia_hash: r.get("evidencia_hash"),
+            }
         })
         .collect();
 
@@ -88,6 +130,9 @@ pub async fn panel_revision(
 pub struct DecisionForm {
     pub accion: String, // aprobar | rechazar | fusionar | aviso_previo
     pub motivo: Option<String>,
+    pub victima_editada: Option<String>,
+    pub sector_editado: Option<String>,
+    pub grupo_editado: Option<String>,
     pub fusionar_con_id: Option<String>,
 }
 
@@ -98,7 +143,18 @@ pub async fn decidir_revision(
     Form(form): Form<DecisionForm>,
 ) -> impl IntoResponse {
     let row = sqlx::query(
-        "SELECT tipo_item, incidente_id, senal_id FROM rastreador.cola_revision WHERE id = $1",
+        r#"
+        SELECT cr.tipo_item, cr.incidente_id, cr.senal_id,
+               coalesce(s.titulo, 'Incidente sin titulo') AS senal_titulo,
+               coalesce(s.victima_mencionada, s.titulo, 'Organizacion no especificada') AS senal_victima,
+               s.vendedor AS senal_grupo,
+               s.volumen_declarado AS senal_volumen,
+               s.fuente AS senal_fuente,
+               s.detectada_en AS senal_fecha
+        FROM rastreador.cola_revision cr
+        LEFT JOIN senales.senal s ON s.id = cr.senal_id
+        WHERE cr.id = $1
+        "#,
     )
     .bind(rev_id)
     .fetch_optional(&state.pool)
@@ -113,7 +169,21 @@ pub async fn decidir_revision(
     let senal_id: Option<Uuid> = r.get("senal_id");
     let motivo = form
         .motivo
+        .clone()
+        .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| format!("Decision '{}' por revisor", form.accion));
+
+    if form.accion == "aviso_previo" {
+        let _ = sqlx::query(
+            "INSERT INTO auditoria.registro_evento (usuario_id, accion, recurso, recurso_id, detalle) VALUES ($1, 'aviso_previo_victima', 'cola_revision', $2, $3)",
+        )
+        .bind(sesion.usuario_id)
+        .bind(rev_id)
+        .bind(serde_json::json!({ "motivo": motivo }))
+        .execute(&state.pool)
+        .await;
+        return Redirect::to("/panel").into_response();
+    }
 
     let nuevo_estado = match form.accion.as_str() {
         "aprobar" => "aprobado",
@@ -143,57 +213,58 @@ pub async fn decidir_revision(
 
     if form.accion == "aprobar" && tipo_item == "incidente" {
         if let Some(inc_id) = incidente_id {
-            let fuentes_ind: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM rastreador.fuente_incidente WHERE incidente_id = $1 AND es_independiente = TRUE",
-            )
-            .bind(inc_id)
-            .fetch_one(&state.pool)
-            .await
-            .unwrap_or(1);
+            publicar_incidente_existente(&state, inc_id, sesion.usuario_id, &motivo).await;
+        }
+    } else if form.accion == "aprobar" && tipo_item == "senal" {
+        let victima = form
+            .victima_editada
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| r.get("senal_victima"));
+        let sector = form
+            .sector_editado
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("otro")
+            .to_lowercase();
+        let grupo = form
+            .grupo_editado
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| r.get("senal_grupo"));
+        let resumen: String = r.get("senal_titulo");
+        let volumen: Option<String> = r.get("senal_volumen");
+        let fuente: Option<String> = r.get("senal_fuente");
+        let fecha: DateTime<Utc> = r
+            .get::<Option<DateTime<Utc>>, _>("senal_fecha")
+            .unwrap_or_else(Utc::now);
 
-            let tiene_oficial: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM rastreador.fuente_incidente WHERE incidente_id = $1 AND tipo_fuente = 'comunicado_oficial')",
-            )
-            .bind(inc_id)
-            .fetch_one(&state.pool)
-            .await
-            .unwrap_or(false);
-
-            let estatus_pub = calcular_estatus_publicacion(fuentes_ind, tiene_oficial);
-
-            let _ = sqlx::query(
-                r#"
-                UPDATE rastreador.incidente
-                SET publicado = TRUE, estatus = $1::rastreador.estatus_incidente, actualizado_en = NOW()
-                WHERE id = $2
-                "#,
-            )
-            .bind(estatus_pub)
-            .bind(inc_id)
-            .execute(&state.pool)
-            .await;
-
-            let next_ver: i32 = sqlx::query_scalar(
-                "SELECT coalesce(MAX(version_num), 0) + 1 FROM rastreador.incidente_version WHERE incidente_id = $1",
-            )
-            .bind(inc_id)
-            .fetch_one(&state.pool)
-            .await
-            .unwrap_or(2);
-
-            let _ = sqlx::query(
-                r#"
-                INSERT INTO rastreador.incidente_version (incidente_id, version_num, snapshot, motivo_cambio, creado_por)
-                VALUES ($1, $2, $3, $4, $5)
-                "#,
-            )
-            .bind(inc_id)
-            .bind(next_ver)
-            .bind(serde_json::json!({ "estatus": estatus_pub, "publicado": true }))
-            .bind(&motivo)
-            .bind(sesion.usuario_id)
-            .execute(&state.pool)
-            .await;
+        if let Ok(inc_id) = crear_y_publicar_desde_senal(
+            &state,
+            rev_id,
+            senal_id,
+            &victima,
+            &sector,
+            grupo.as_deref(),
+            volumen.as_deref(),
+            fuente.as_deref().unwrap_or("darkweb"),
+            &resumen,
+            fecha,
+            sesion.usuario_id,
+            &motivo,
+        )
+        .await
+        {
+            let _ = sqlx::query("UPDATE rastreador.cola_revision SET incidente_id = $1 WHERE id = $2")
+                .bind(inc_id)
+                .bind(rev_id)
+                .execute(&state.pool)
+                .await;
         }
     } else if form.accion == "aprobar" && tipo_item == "alerta" {
         if let Some(sid) = senal_id {
@@ -230,6 +301,192 @@ pub async fn decidir_revision(
     .await;
 
     Redirect::to("/panel").into_response()
+}
+
+async fn publicar_incidente_existente(
+    state: &EstadoApp,
+    inc_id: Uuid,
+    revisor_id: Uuid,
+    motivo: &str,
+) {
+    let fuentes_ind: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM rastreador.fuente_incidente WHERE incidente_id = $1 AND es_independiente = TRUE",
+    )
+    .bind(inc_id)
+    .fetch_one(&state.pool)
+    .await
+    .unwrap_or(1);
+
+    let tiene_oficial: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM rastreador.fuente_incidente WHERE incidente_id = $1 AND tipo_fuente = 'comunicado_oficial')",
+    )
+    .bind(inc_id)
+    .fetch_one(&state.pool)
+    .await
+    .unwrap_or(false);
+
+    let estatus_pub = calcular_estatus_publicacion(fuentes_ind, tiene_oficial);
+
+    let _ = sqlx::query(
+        r#"
+        UPDATE rastreador.incidente
+        SET publicado = TRUE, estatus = $1::rastreador.estatus_incidente, actualizado_en = NOW()
+        WHERE id = $2
+        "#,
+    )
+    .bind(estatus_pub)
+    .bind(inc_id)
+    .execute(&state.pool)
+    .await;
+
+    let next_ver: i32 = sqlx::query_scalar(
+        "SELECT coalesce(MAX(version_num), 0) + 1 FROM rastreador.incidente_version WHERE incidente_id = $1",
+    )
+    .bind(inc_id)
+    .fetch_one(&state.pool)
+    .await
+    .unwrap_or(2);
+
+    let _ = sqlx::query(
+        r#"
+        INSERT INTO rastreador.incidente_version (incidente_id, version_num, snapshot, motivo_cambio, creado_por)
+        VALUES ($1, $2, $3, $4, $5)
+        "#,
+    )
+    .bind(inc_id)
+    .bind(next_ver)
+    .bind(serde_json::json!({ "estatus": estatus_pub, "publicado": true }))
+    .bind(motivo)
+    .bind(revisor_id)
+    .execute(&state.pool)
+    .await;
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn crear_y_publicar_desde_senal(
+    state: &EstadoApp,
+    rev_id: Uuid,
+    senal_id: Option<Uuid>,
+    victima: &str,
+    sector: &str,
+    grupo: Option<&str>,
+    volumen: Option<&str>,
+    fuente: &str,
+    resumen: &str,
+    fecha: DateTime<Utc>,
+    revisor_id: Uuid,
+    motivo: &str,
+) -> anyhow::Result<Uuid> {
+    let mut tx = state.pool.begin().await?;
+    let victima_id = asegurar_entidad(&mut tx, "organizacion", victima).await?;
+    let sector_id = asegurar_entidad(&mut tx, "sector", sector).await?;
+    let grupo_id = match grupo {
+        Some(g) if !g.trim().is_empty() => Some(asegurar_entidad(&mut tx, "grupo_amenaza", g).await?),
+        _ => None,
+    };
+
+    let slug = format!("{}-{}", slugificar(victima), &rev_id.to_string()[..8]);
+    let inc_id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO rastreador.incidente (
+            slug, victima_id, sector_id, grupo_amenaza_id, fecha_incidente,
+            volumen_declarado, tipo_dato_expuesto, estatus, publicado, resumen_publico, cronologia
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, ARRAY['por_determinar'], 'reportado_sin_confirmar', TRUE, $7, $8)
+        RETURNING id
+        "#,
+    )
+    .bind(&slug)
+    .bind(victima_id)
+    .bind(sector_id)
+    .bind(grupo_id)
+    .bind(fecha)
+    .bind(volumen)
+    .bind(resumen)
+    .bind(serde_json::json!([{
+        "fecha": fecha,
+        "evento": format!("Señal aprobada por curador (fuente: {fuente})")
+    }]))
+    .fetch_one(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO rastreador.fuente_incidente (incidente_id, tipo_fuente, referencia_id, es_independiente)
+        VALUES ($1, 'senal_darkweb', $2, TRUE)
+        "#,
+    )
+    .bind(inc_id)
+    .bind(senal_id)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO rastreador.incidente_version (incidente_id, version_num, snapshot, motivo_cambio, creado_por)
+        VALUES ($1, 1, $2, $3, $4)
+        "#,
+    )
+    .bind(inc_id)
+    .bind(serde_json::json!({
+        "victima": victima,
+        "sector": sector,
+        "grupo": grupo,
+        "estatus": "reportado_sin_confirmar",
+        "publicado": true
+    }))
+    .bind(motivo)
+    .bind(revisor_id)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok(inc_id)
+}
+
+async fn asegurar_entidad(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    tipo: &str,
+    nombre: &str,
+) -> anyhow::Result<Uuid> {
+    let slug = slugificar(nombre);
+    let slug_final = if slug.is_empty() {
+        format!("entidad-{}", &Uuid::new_v4().to_string()[..8])
+    } else {
+        slug
+    };
+    let id: Uuid = sqlx::query_scalar(
+        r#"
+        INSERT INTO rastreador.entidad (tipo, nombre, slug)
+        VALUES ($1::rastreador.tipo_entidad, $2, $3)
+        ON CONFLICT (tipo, slug) DO UPDATE SET nombre = EXCLUDED.nombre
+        RETURNING id
+        "#,
+    )
+    .bind(tipo)
+    .bind(nombre)
+    .bind(&slug_final)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(id)
+}
+
+fn slugificar(texto: &str) -> String {
+    let mut out = String::new();
+    let mut prev_dash = false;
+    for ch in texto.to_lowercase().chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch);
+            prev_dash = false;
+        } else if !prev_dash && !out.is_empty() {
+            out.push('-');
+            prev_dash = true;
+        }
+        if out.len() >= 48 {
+            break;
+        }
+    }
+    out.trim_matches('-').to_string()
 }
 
 pub async fn portal_cliente(

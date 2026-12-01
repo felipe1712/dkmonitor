@@ -6,28 +6,59 @@
   <span class="badge bg-dark">{{ usuario_email }}</span>
 </div>
 
-<div class="table-responsive bg-white rounded shadow-sm border mb-4">
-  <table class="table align-middle mb-0">
-    <thead class="table-dark">
-      <tr><th>ID</th><th>Tipo</th><th>Referencia</th><th>Acción</th></tr>
-    </thead>
-    <tbody>
-      {% for item in pendientes %}
-      <tr>
-        <td class="small">{{ item.id }}</td>
-        <td><span class="badge bg-info text-dark">{{ item.tipo_item }}</span></td>
-        <td class="small">{{ item.incidente_id }} {{ item.senal_id }}</td>
-        <td>
-          <form method="post" action="/panel/revision/{{ item.id }}" class="d-flex gap-2">
-            <input type="text" name="motivo" class="form-control form-control-sm" placeholder="Motivo / nota">
+<div class="row g-3 mb-4">
+  {% for item in pendientes %}
+  <div class="col-12">
+    <div class="card shadow-sm">
+      <div class="card-header d-flex justify-content-between align-items-center bg-white">
+        <div>
+          <span class="badge bg-info text-dark me-1">{{ item.tipo_item }}</span>
+          <span class="badge bg-secondary me-2">{{ item.fuente }}</span>
+          <strong>{{ item.titulo }}</strong>
+        </div>
+        <small class="text-muted">{{ item.fecha }}</small>
+      </div>
+      <div class="card-body">
+        <div class="row g-2 small mb-2">
+          <div class="col-md-4"><strong>Víctima:</strong> {{ item.victima }}</div>
+          <div class="col-md-4"><strong>Grupo / Actor:</strong> {{ item.grupo }}</div>
+          <div class="col-md-4"><strong>Sector:</strong> {{ item.sector }}</div>
+        </div>
+        <p class="mb-2 small text-muted">{{ item.detalle }}</p>
+        {% if !item.url_publica.is_empty() %}
+        <p class="mb-2 small"><strong>Fuente pública:</strong> <a href="{{ item.url_publica }}" target="_blank" rel="noopener noreferrer">{{ item.url_publica }}</a></p>
+        {% endif %}
+        {% if !item.evidencia_hash.is_empty() %}
+        <p class="mb-2 small"><strong>Evidencia SHA-256:</strong> <code>{{ item.evidencia_hash }}</code></p>
+        {% endif %}
+
+        <form method="post" action="/panel/revision/{{ item.id }}" class="row g-2 align-items-end mt-2">
+          <div class="col-md-3">
+            <label class="form-label form-label-sm mb-1">Víctima (editable)</label>
+            <input type="text" name="victima_editada" class="form-control form-control-sm" value="{{ item.victima }}">
+          </div>
+          <div class="col-md-2">
+            <label class="form-label form-label-sm mb-1">Sector</label>
+            <input type="text" name="sector_editado" class="form-control form-control-sm" value="{{ item.sector }}">
+          </div>
+          <div class="col-md-2">
+            <label class="form-label form-label-sm mb-1">Grupo</label>
+            <input type="text" name="grupo_editado" class="form-control form-control-sm" value="{{ item.grupo }}">
+          </div>
+          <div class="col-md-2">
+            <label class="form-label form-label-sm mb-1">Motivo / nota</label>
+            <input type="text" name="motivo" class="form-control form-control-sm" placeholder="Validado">
+          </div>
+          <div class="col-md-3 d-flex gap-1">
             <button name="accion" value="aprobar" class="btn btn-sm btn-success">Aprobar</button>
+            <button name="accion" value="aviso_previo" class="btn btn-sm btn-warning">Aviso</button>
             <button name="accion" value="rechazar" class="btn btn-sm btn-danger">Rechazar</button>
-          </form>
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+  {% endfor %}
 </div>
 
 <div class="card shadow-sm">
