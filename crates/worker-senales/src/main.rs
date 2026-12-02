@@ -74,6 +74,13 @@ async fn main() -> Result<()> {
         if let Err(e) = purgar_evidencia_vencida(&pool).await {
             tracing::error!("Error purgando evidencia vencida: {e:#}");
         }
+        let dias_rechazados: i32 = std::env::var("REJECTED_RETENTION_DAYS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(4);
+        if let Err(e) = purgar_descartados(&pool, dias_rechazados).await {
+            tracing::error!("Error purgando descartados: {e:#}");
+        }
         tokio::time::sleep(Duration::from_secs(300)).await;
     }
 }
@@ -351,6 +358,61 @@ async fn purgar_evidencia_vencida(pool: &PgPool) -> Result<()> {
     for f in filas {
         let ruta: String = f.get("ruta_cifrada");
         let _ = std::fs::remove_file(&ruta);
+    }
+    Ok(())
+}
+
+/// Limpia payloads pesados y filas rechazadas de `cola_revision` despues de `dias` (4 por defecto),
+/// conservando las llaves minimas (`newsloom_id`, `url_onion_hash`) para evitar re-importar lo rechazado.
+async fn purgar_descartados(pool: &PgPool, dias: i32) -> Result<()> {
+    let ev_rows = sqlx::query(
+        r#"
+        DELETE FROM senales.evidencia ev
+        USING senales.senal s, rastreador.cola_revision cr
+        WHERE s.evidencia_id = ev.id
+          AND cr.senal_id = s.id
+          AND cr.estado = 'rechazado'
+          AND cr.decidido_en < NOW() - make_interval(days => $1)
+        RETURNING ev.ruta_cifrada
+        "#,
+    )
+    .bind(dias)
+    .fetch_all(pool)
+    .await?;
+    for f in ev_rows {
+        let ruta: String = f.get("ruta_cifrada");
+        let _ = std::fs::remove_file(&ruta);
+    }
+
+    sqlx::query(
+        r#"
+        UPDATE noticias.historia h
+        SET cuerpo = '', resumen = NULL
+        FROM rastreador.fuente_incidente fi, rastreador.cola_revision cr
+        WHERE fi.referencia_id = h.id
+          AND cr.incidente_id = fi.incidente_id
+          AND cr.estado = 'rechazado'
+          AND cr.decidido_en < NOW() - make_interval(days => $1)
+          AND h.cuerpo <> ''
+        "#,
+    )
+    .bind(dias)
+    .execute(pool)
+    .await?;
+
+    let borradas = sqlx::query(
+        r#"
+        DELETE FROM rastreador.cola_revision
+        WHERE estado = 'rechazado'
+          AND decidido_en < NOW() - make_interval(days => $1)
+        "#,
+    )
+    .bind(dias)
+    .execute(pool)
+    .await?;
+
+    if borradas.rows_affected() > 0 {
+        tracing::info!("Purgados {} elementos rechazados (>{dias} dias)", borradas.rows_affected());
     }
     Ok(())
 }
