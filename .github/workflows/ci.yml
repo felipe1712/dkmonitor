@@ -1,5 +1,9 @@
 name: CI
 on: [push, pull_request]
+
+permissions:
+  contents: read
+
 jobs:
   rust:
     runs-on: ubuntu-latest
@@ -10,7 +14,6 @@ jobs:
           components: clippy
       - run: cargo test --workspace
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - uses: rustsec/audit-check@v2
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: taiki-e/install-action@cargo-audit
+      - run: cargo audit
       - uses: EmbarkStudios/cargo-deny-action@v2
