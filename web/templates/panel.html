@@ -2,9 +2,45 @@
 {% block title %}Panel de Revisión Humana{% endblock %}
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-3">
-  <h1 class="h3 mb-0">Cola de Revisión Humana</h1>
+  <h1 class="h3 mb-0">Cola de Revisión Humana <span class="badge bg-secondary fs-6">{{ pendientes.len() }}</span></h1>
   <span class="badge bg-dark">{{ usuario_email }}</span>
 </div>
+
+<form method="get" action="/panel" class="row g-2 mb-3 bg-white p-3 rounded shadow-sm border">
+  <div class="col-md-2">
+    <select name="region" class="form-select form-select-sm">
+      <option value="">Toda la región</option>
+      <option value="mx" {% if region_filtro == "mx" %}selected{% endif %}>Solo México</option>
+      <option value="latam" {% if region_filtro == "latam" %}selected{% endif %}>Latinoamérica</option>
+    </select>
+  </div>
+  <div class="col-md-2">
+    <select name="fuente" class="form-select form-select-sm">
+      <option value="">Todas las fuentes</option>
+      <option value="ransomware_live" {% if fuente_filtro == "ransomware_live" %}selected{% endif %}>Ransomware.live</option>
+      <option value="ahmia" {% if fuente_filtro == "ahmia" %}selected{% endif %}>Ahmia (.onion)</option>
+      <option value="intelx" {% if fuente_filtro == "intelx" %}selected{% endif %}>IntelligenceX</option>
+      <option value="noticia" {% if fuente_filtro == "noticia" %}selected{% endif %}>Noticias (Newsloom)</option>
+      <option value="telegram_ro" {% if fuente_filtro == "telegram_ro" %}selected{% endif %}>Telegram</option>
+      <option value="headlessx" {% if fuente_filtro == "headlessx" %}selected{% endif %}>HeadlessX</option>
+    </select>
+  </div>
+  <div class="col-md-3">
+    <select name="sector" class="form-select form-select-sm">
+      <option value="">Todos los sectores</option>
+      {% for sec in sectores %}
+      <option value="{{ sec.0 }}" {% if sector_filtro == sec.0 %}selected{% endif %}>{{ sec.1 }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="col-md-3">
+    <input type="text" name="q" class="form-control form-control-sm" placeholder="Buscar víctima, grupo o título..." value="{{ q_filtro }}">
+  </div>
+  <div class="col-md-2 d-flex gap-1">
+    <button type="submit" class="btn btn-sm btn-dark w-100">Filtrar</button>
+    <a href="/panel" class="btn btn-sm btn-outline-secondary">Limpiar</a>
+  </div>
+</form>
 
 <div class="row g-3 mb-4">
   {% for item in pendientes %}

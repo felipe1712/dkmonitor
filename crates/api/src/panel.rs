@@ -1,6 +1,6 @@
 use askama::Template;
 use axum::{
-    extract::{Form, Path, State},
+    extract::{Form, Path, Query, State},
     http::StatusCode,
     response::{Html, IntoResponse, Redirect},
     Json,
@@ -31,12 +31,24 @@ pub struct ItemRevisionView {
     pub evidencia_hash: String,
 }
 
+#[derive(Debug, Deserialize, Default)]
+pub struct FiltroPanel {
+    pub region: Option<String>, // mx | latam
+    pub fuente: Option<String>,
+    pub sector: Option<String>,
+    pub q: Option<String>,
+}
+
 #[derive(Template)]
 #[template(path = "panel.html")]
 struct PanelTemplate {
     usuario_email: String,
     pendientes: Vec<ItemRevisionView>,
     sectores: Vec<(String, String)>,
+    region_filtro: String,
+    fuente_filtro: String,
+    sector_filtro: String,
+    q_filtro: String,
     boletin_html: String,
 }
 
@@ -50,7 +62,21 @@ struct ClientePortalTemplate {
 pub async fn panel_revision(
     AuthRevisor(sesion): AuthRevisor,
     State(state): State<EstadoApp>,
+    Query(f): Query<FiltroPanel>,
 ) -> impl IntoResponse {
+    let region_regex = match f.region.as_deref() {
+        Some("mx") => Some(
+            r"(mexico|méxico|cdmx|\.gob\.mx|\.com\.mx|\.edu\.mx|pemex|imss|cfe|banxico|sat\.gob)",
+        ),
+        Some("latam") => Some(
+            r"(mexico|méxico|cdmx|\.mx|brasil|brazil|\.br|argentina|\.ar|colombia|\.co|chile|\.cl|peru|perú|\.pe|ecuador|\.ec|guatemala|costa rica|panama|panamá|uruguay|paraguay|bolivia|salvador|honduras|nicaragua|dominicana|latam)",
+        ),
+        _ => None,
+    };
+    let fuente_filtro = f.fuente.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let sector_filtro = f.sector.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let q_filtro = f.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
+
     let rows = sqlx::query(
         r#"
         SELECT
@@ -85,10 +111,29 @@ pub async fn panel_revision(
         LEFT JOIN rastreador.entidad sec_inc ON sec_inc.id = inc.sector_id
         LEFT JOIN rastreador.entidad grp_inc ON grp_inc.id = inc.grupo_amenaza_id
         WHERE cr.estado = 'pendiente'
+          AND ($1::text IS NULL OR coalesce(s.fuente, 'noticia') = $1)
+          AND ($2::text IS NULL OR coalesce(sec_inc.slug, 'otro') = $2)
+          AND ($3::text IS NULL OR (
+                coalesce(s.titulo, '') ~* $3
+                OR coalesce(s.victima_mencionada, '') ~* $3
+                OR coalesce(v_inc.nombre, '') ~* $3
+                OR coalesce(inc.resumen_publico, '') ~* $3
+              ))
+          AND ($4::text IS NULL OR (
+                coalesce(s.titulo, '') ILIKE '%' || $4 || '%'
+                OR coalesce(s.victima_mencionada, '') ILIKE '%' || $4 || '%'
+                OR coalesce(s.vendedor, '') ILIKE '%' || $4 || '%'
+                OR coalesce(v_inc.nombre, '') ILIKE '%' || $4 || '%'
+                OR coalesce(grp_inc.nombre, '') ILIKE '%' || $4 || '%'
+              ))
         ORDER BY cr.creado_en DESC
         LIMIT 50
         "#,
     )
+    .bind(fuente_filtro)
+    .bind(sector_filtro)
+    .bind(region_regex)
+    .bind(q_filtro)
     .fetch_all(&state.pool)
     .await
     .unwrap_or_default();
@@ -132,6 +177,10 @@ pub async fn panel_revision(
         usuario_email: sesion.email,
         pendientes,
         sectores,
+        region_filtro: f.region.unwrap_or_default(),
+        fuente_filtro: f.fuente.unwrap_or_default(),
+        sector_filtro: f.sector.unwrap_or_default(),
+        q_filtro: f.q.unwrap_or_default(),
         boletin_html,
     };
     match tpl.render() {
