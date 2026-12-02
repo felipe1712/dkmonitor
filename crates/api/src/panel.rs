@@ -36,6 +36,7 @@ pub struct ItemRevisionView {
 struct PanelTemplate {
     usuario_email: String,
     pendientes: Vec<ItemRevisionView>,
+    sectores: Vec<(String, String)>,
     boletin_html: String,
 }
 
@@ -113,11 +114,24 @@ pub async fn panel_revision(
         })
         .collect();
 
+    let sec_rows = sqlx::query(
+        "SELECT slug, nombre FROM rastreador.entidad WHERE tipo = 'sector' ORDER BY coalesce((metadata->>'orden')::int, 50), nombre ASC",
+    )
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
+
+    let sectores: Vec<(String, String)> = sec_rows
+        .into_iter()
+        .map(|r| (r.get("slug"), r.get("nombre")))
+        .collect();
+
     let boletin_html = generar_boletin_semanal(&state).await.unwrap_or_default();
 
     let tpl = PanelTemplate {
         usuario_email: sesion.email,
         pendientes,
+        sectores,
         boletin_html,
     };
     match tpl.render() {

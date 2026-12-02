@@ -1,3 +1,4 @@
+mod admin;
 mod auth;
 mod panel;
 mod ratelimit;
@@ -43,6 +44,8 @@ async fn main() -> Result<()> {
         .connect(&cfg.database_url)
         .await?;
 
+    asegurar_catalogo_sectores(&pool).await?;
+
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("crear-admin") {
         let email = args.get(2).expect("Uso: api crear-admin <email> <password>");
@@ -72,9 +75,15 @@ async fn main() -> Result<()> {
         .route("/api/v1/incidentes", get(tracker::api_listar_incidentes))
         .route("/login", get(routes::login_form))
         .route("/auth/login", post(routes::login_submit))
+        .route("/auth/totp-setup", get(routes::totp_setup_form).post(routes::totp_setup_submit))
         .route("/panel", get(panel::panel_revision))
         .route("/panel/revision/{id}", post(panel::decidir_revision))
         .route("/panel/boletin/enviar", post(panel::enviar_boletin_brevo))
+        .route("/admin", get(admin::admin_home))
+        .route("/admin/clientes", post(admin::crear_cliente))
+        .route("/admin/clientes/{id}", post(admin::actualizar_cliente))
+        .route("/admin/usuarios", post(admin::crear_usuario))
+        .route("/admin/usuarios/{id}", post(admin::actualizar_usuario))
         .route("/cliente", get(panel::portal_cliente))
         .route("/api/v1/clientes/{id}/alertas", get(panel::api_alertas_cliente))
         .layer(middleware::from_fn_with_state(limiter, rate_limit_middleware))
@@ -139,5 +148,37 @@ async fn crear_usuario_admin(
     println!("Issuer:  {issuer}");
     println!("Secreto: {secret}");
     println!("OTPAuth: otpauth://totp/{issuer}:{email_norm}?secret={secret}&issuer={issuer}");
+    Ok(())
+}
+
+async fn asegurar_catalogo_sectores(pool: &PgPool) -> Result<()> {
+    let sectores = [
+        ("Gobierno", "gobierno", 1),
+        ("Financiero", "financiero", 2),
+        ("Salud", "salud", 3),
+        ("Energía", "energia", 4),
+        ("Telecomunicaciones", "telecomunicaciones", 5),
+        ("Educación", "educacion", 6),
+        ("Retail y Comercio", "retail", 7),
+        ("Manufactura", "manufactura", 8),
+        ("Transporte y Logística", "transporte", 9),
+        ("Tecnología", "tecnologia", 10),
+        ("Servicios Profesionales", "servicios-profesionales", 11),
+        ("Otro", "otro", 99),
+    ];
+    for (nombre, slug, orden) in sectores {
+        sqlx::query(
+            r#"
+            INSERT INTO rastreador.entidad (tipo, nombre, slug, metadata)
+            VALUES ('sector', $1, $2, jsonb_build_object('orden', $3))
+            ON CONFLICT (tipo, slug) DO NOTHING
+            "#,
+        )
+        .bind(nombre)
+        .bind(slug)
+        .bind(orden)
+        .execute(pool)
+        .await?;
+    }
     Ok(())
 }

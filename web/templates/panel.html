@@ -39,7 +39,11 @@
           </div>
           <div class="col-md-2">
             <label class="form-label form-label-sm mb-1">Sector</label>
-            <input type="text" name="sector_editado" class="form-control form-control-sm" value="{{ item.sector }}">
+            <select name="sector_editado" class="form-select form-select-sm">
+              {% for sec in sectores %}
+              <option value="{{ sec.0 }}" {% if item.sector == sec.0 || item.sector == sec.1 %}selected{% endif %}>{{ sec.1 }}</option>
+              {% endfor %}
+            </select>
           </div>
           <div class="col-md-2">
             <label class="form-label form-label-sm mb-1">Grupo</label>

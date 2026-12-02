@@ -14,6 +14,7 @@ use totp_rs::{Algorithm, Secret, TOTP};
 use uuid::Uuid;
 
 pub const SESSION_COOKIE_NAME: &str = "mb_session";
+pub const TOTP_SETUP_COOKIE_NAME: &str = "mb_totp_setup";
 
 #[derive(Debug, Clone)]
 pub struct SesionUsuario {
@@ -69,6 +70,51 @@ pub fn verificar_totp(secreto_base32: &str, codigo: &str, issuer: &str, email: &
         tracing::warn!("Codigo TOTP rechazado para {email} (revisar hora UTC del servidor)");
     }
     ok
+}
+
+pub fn generar_qr_totp_base64(secreto_base32: &str, issuer: &str, email: &str) -> Result<String> {
+    let secret = Secret::Encoded(secreto_base32.trim().to_string())
+        .to_bytes()
+        .map_err(|e| anyhow::anyhow!("Error secreto TOTP: {e:?}"))?;
+    let totp = TOTP::new(
+        Algorithm::SHA1,
+        6,
+        2,
+        30,
+        secret,
+        Some(issuer.to_string()),
+        email.to_string(),
+    )
+    .map_err(|e| anyhow::anyhow!("Error TOTP: {e:?}"))?;
+    totp.get_qr_base64()
+        .map_err(|e| anyhow::anyhow!("Error generando QR: {e}"))
+}
+
+pub fn firmar_cookie_enrolamiento(usuario_id: Uuid, email: &str, secret: &str) -> String {
+    let exp = chrono::Utc::now().timestamp() + 600; // 10 minutos
+    let payload = format!("setup|{}|{}|{}", usuario_id, email, exp);
+    let sig = calcular_firma(&payload, secret);
+    format!("{payload}|{sig}")
+}
+
+pub fn verificar_cookie_enrolamiento(cookie_val: &str, secret: &str) -> Result<(Uuid, String)> {
+    let partes: Vec<&str> = cookie_val.split('|').collect();
+    if partes.len() != 5 || partes[0] != "setup" {
+        bail!("Token de enrolamiento invalido");
+    }
+    let payload = partes[..4].join("|");
+    if !constant_time_eq(partes[4].as_bytes(), calcular_firma(&payload, secret).as_bytes()) {
+        bail!("Firma de enrolamiento invalida");
+    }
+    let exp: i64 = partes[3].parse().context("Expiracion invalida")?;
+    if chrono::Utc::now().timestamp() > exp {
+        bail!("Enrolamiento TOTP expirado");
+    }
+    Ok((Uuid::parse_str(partes[1])?, partes[2].to_string()))
+}
+
+pub fn construir_set_cookie_nombre(nombre: &str, valor: &str, max_age_secs: i64) -> String {
+    format!("{nombre}={valor}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={max_age_secs}")
 }
 
 /// Firma un token de sesion simple HMAC-SHA256: `uid|cid|rol|exp|sig`
@@ -151,6 +197,8 @@ pub fn construir_set_cookie(valor: &str, max_age_secs: i64) -> String {
 
 pub struct AuthRevisor(pub SesionUsuario);
 
+pub struct AuthAdmin(pub SesionUsuario);
+
 pub struct AuthCliente(pub SesionUsuario);
 
 /// Verifica proteccion contra IDOR: un cliente solo accede a su propio `cliente_id`.
@@ -201,6 +249,24 @@ where
             return Ok(AuthRevisor(sesion));
         }
         Err((StatusCode::FORBIDDEN, "Rol insuficiente").into_response())
+    }
+}
+
+impl<S> FromRequestParts<S> for AuthAdmin
+where
+    S: Send + Sync,
+    crate::EstadoApp: FromRef<S>,
+{
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let Some(sesion) = extraer_sesion(parts, state).await else {
+            return Err((StatusCode::UNAUTHORIZED, "Autenticacion requerida").into_response());
+        };
+        if matches!(sesion.rol, RolUsuario::Admin) {
+            return Ok(AuthAdmin(sesion));
+        }
+        Err((StatusCode::FORBIDDEN, "Solo administradores").into_response())
     }
 }
 
